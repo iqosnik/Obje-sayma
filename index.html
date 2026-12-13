@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Obje sayma kontrolü</title>
+<meta name="claude:search" content="Tarayıcıda çalışan obje sayma uygulaması. Fotoğraf yüklenir, gri tonlama, eşikleme ve bağlantılı bileşen etiketleme ile parçalar sayılır, beklenen adetle karşılaştırılıp OK / NOK kararı verilir. İsteğe bağlı olarak Gemini API ile ikinci sayım yapılır.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--card:light-dark(#ffffff,#0c3242);--ink:light-dark(#06222e,#e6f4f9);--mut:light-dark(#4a6773,#9dbcc8);--line:light-dark(#b9d9e4,#1f4e60);--acc:#ff2e7e;--ok:light-dark(#0b7a43,#4fd18b);--nok:light-dark(#c0122f,#ff6b81)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(30px,4vw,44px)}
+h2{font-size:20px;margin-bottom:10px}
+header,main{max-width:1240px;margin:0 auto;padding:20px 16px}
+header p{margin:6px 0 0;color:var(--mut);max-width:70ch}
+main{display:grid;gap:16px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);padding-top:0}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.full{grid-column:1/-1}
+label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
+input,select,button{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 10px;width:100%}
+input[type=range]{padding:0;min-height:32px;accent-color:var(--acc)}
+input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--acc);vertical-align:middle}
+button{cursor:pointer;background:var(--ink);color:var(--bg);border:0;font-weight:600}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+#drop{border:2px dashed var(--line);border-radius:10px;min-height:300px;display:grid;place-items:center;text-align:center;padding:12px;position:relative;cursor:pointer}
+#drop.over{border-color:var(--acc)}
+#drop canvas{max-width:100%;height:auto;display:block;border-radius:6px}
+.tabs{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}.tabs button{width:auto;flex:1 1 auto;min-height:40px;background:transparent;color:var(--ink);border:1px solid var(--line)}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.verdict{font-family:"Space Grotesk",sans-serif;font-size:56px;line-height:1;font-weight:700}
+.verdict.ok{color:var(--ok)}.verdict.nok{color:var(--nok)}.verdict.wait{color:var(--mut)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.stat{border-top:1px solid var(--line);padding-top:6px}.stat b{display:block;font-family:"Space Grotesk",sans-serif;font-size:28px}
+.stat span{font-size:13px;color:var(--mut)}
+.note{font-size:13px;color:var(--mut)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+td.ok{color:var(--ok);font-weight:600}td.nok{color:var(--nok);font-weight:600}
+pre{white-space:pre-wrap;font-size:13px;background:var(--bg);border-radius:8px;padding:10px;max-height:200px;overflow:auto;margin:6px 0 0}
+details summary{cursor:pointer;min-height:32px}
+.btn{display:flex;align-items:center;justify-content:center;margin:0;min-height:44px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;font-size:16px;cursor:pointer;padding:8px 10px}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}
+#file:focus-visible+#msg,.btn:focus-within{outline:3px solid var(--acc)}
+#msg.err{color:var(--nok);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+<h1>Obje sayma kontrolü</h1>
+<p>Fotoğraftaki dağınık parçaları sayar, beklenen adetle karşılaştırır ve OK / NOK kararı verir. Klasik yöntem tamamen tarayıcıda çalışır; Gemini ikinci görüş olarak sayım yapar.</p>
+</header>
+<main>
+<section>
+<h2>Fotoğraf</h2>
+<div id="drop">
+<div id="dropMsg">Fotoğrafı buraya sürükle, yapıştır (Ctrl+V) ya da aşağıdaki düğmeyle seç<br><span class="note">JPG, PNG, WEBP, .img uzantılı telefon fotoğrafı veya iPhone HEIC —düz, tek renkli bir zemin önerilir</span></div>
+<canvas id="view" hidden></canvas>
+</div>
+<div class="row" style="margin-top:10px">
+<label for="file" class="btn">Fotoğraf seç / çek</label>
+<button id="demoBtn" class="alt">Örnek görüntüyle dene</button>
+</div>
+<input type="file" id="file" accept="image/*,.img,.heic,.heif,.jpg,.jpeg,.png,.webp" class="vh">
+<p id="msg" class="note" role="status"></p>
+<div class="tabs" role="group" aria-label="Görünüm">
+<button data-v="orig" aria-pressed="false">Orijinal</button>
+<button data-v="gray" aria-pressed="false">Gri ton</button>
+<button data-v="bin" aria-pressed="false">İkili maske</button>
+<button data-v="lab" aria-pressed="true">Etiketli sonuç</button>
+</div>
+<details>
+<summary>Görüntü işleme ayarları</summary>
+<div class="row">
+<div><label for="method">Eşikleme yöntemi</label>
+<select id="method"><option value="renk">Renk farkı (önerilen)</option><option value="bg">Parlaklık farkı (yerel zemin)</option><option value="otsu">Otsu (global)</option><option value="adapt">Uyarlamalı (yerel ortalama)</option></select></div>
+<div><label for="polar">Nesne rengi</label>
+<select id="polar"><option value="auto">Otomatik</option><option value="dark">Zeminden koyu</option><option value="light">Zeminden açık</option></select></div>
+</div>
+<div class="row">
+<div><label for="blur">Bulanıklaştırma yarıçapı: <output id="blurO">1</output> px</label><input type="range" id="blur" min="0" max="6" value="1"></div>
+<div><label for="morph">Açma (erozyon+genişleme) adımı: <output id="morphO">1</output></label><input type="range" id="morph" min="0" max="4" value="1"></div>
+</div>
+<div class="row">
+<div><label for="minA">En küçük alan (medyanın %'si): <output id="minAO">35</output></label><input type="range" id="minA" min="5" max="80" value="35"></div>
+<div><label for="offs">Eşik ofseti: <output id="offsO">0</output></label><input type="range" id="offs" min="-40" max="40" value="0"></div>
+</div>
+<label><input type="checkbox" id="hueOn" checked> Nesne rengini (tonunu) otomatik bul, yalnız o renkteki parçaları say</label>
+<div><label for="hueTol">Renk tonu toleransı: <output id="hueTolO">40</output>°</label><input type="range" id="hueTol" min="10" max="90" value="40"></div>
+<label><input type="checkbox" id="paper"> Kâğıdı/zemini otomatik bul, yalnızca içini say (masa vb. dışarıda kalır)</label>
+<label><input type="checkbox" id="split" checked> Birbirine değen parçaları alanla ayır (alan / medyan alan)</label>
+<label><input type="checkbox" id="edge"> Kenara değen bileşenleri yok say</label>
+</details>
+</section>
+
+<section>
+<h2>Sonuç</h2>
+<div class="row">
+<div><label for="exp">Beklenen adet</label><input type="number" id="exp" min="0" value="20" inputmode="numeric"></div>
+<div><label for="tol">Tolerans (±)</label><input type="number" id="tol" min="0" value="0" inputmode="numeric"></div>
+</div>
+<div style="margin-top:14px" aria-live="polite">
+<div id="verdict" class="verdict wait">—</div>
+<div class="stats">
+<div class="stat"><span>Sistem sayımı (JS)</span><b id="sJs">—</b></div>
+<div class="stat"><span>Beklenenden fark</span><b id="sDiff">—</b></div>
+<div class="stat"><span>Gemini sayımı</span><b id="sGem">—</b></div>
+<div class="stat"><span>Güven / uyum</span><b id="sConf">—</b></div>
+</div>
+<p class="note" id="detail"></p>
+</div>
+<h2 style="margin-top:16px">Gemini ikinci görüş</h2>
+<label for="key">Gemini API anahtarı (yalnızca bu oturumda bellekte tutulur)</label>
+<input type="password" id="key" autocomplete="off" placeholder="AIza…">
+<div class="row">
+<div><label for="model">Model</label><input id="model" value="gemini-2.5-flash"></div>
+<div><label for="obj">Nesne adı (isteğe bağlı)</label><input id="obj" placeholder="ör. makarna"></div>
+</div>
+<div class="row" style="margin-top:10px">
+<button id="gemBtn" disabled>Gemini ile say</button>
+<button id="logBtn" class="alt" disabled>Test tablosuna ekle</button>
+</div>
+<pre id="gemOut" hidden></pre>
+</section>
+
+<section class="full">
+<h2>Test ve doğruluk tablosu</h2>
+<p class="note">Her test fotoğrafından sonra “Test tablosuna ekle”ye bas. Doğruluk, sistem kararının beklenen adetle uyuşmasına göre hesaplanır.</p>
+<div class="scroll"><table id="log"><thead><tr><th>No</th><th>Fotoğraf</th><th>Beklenen</th><th>JS sayım</th><th>Gemini</th><th>Karar</th><th>Doğru mu?</th></tr></thead><tbody></tbody></table></div>
+<p id="acc" style="font-weight:600"></p>
+<div class="row"><button id="csvBtn" class="alt">Tabloyu CSV olarak kopyala</button><button id="clrBtn" class="alt">Tabloyu temizle</button></div>
+<pre id="csvOut" hidden></pre>
+</section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const MAXW=1200;
+let img=null,fname='',W=0,H=0,gray=null,bin=null,labels=null,comps=[],jsCount=null,gemCount=null,view='lab',rows=[];
+try{rows=JSON.parse(localStorage.getItem('sayma_log')||'[]')}catch(e){rows=[]}
+const cv=$('view'),ctx=cv.getContext('2d',{willReadFrequently:true});
+
+/* ---------- yükleme ---------- */
+function msg(t,err){const m=$('msg');m.textContent=t;m.className='note'+(err?' err':'')}
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');const f=e.dataTransfer&&e.dataTransfer.files[0];if(f)load(f);else msg('Bırakılan öğe bir dosya değil. Fotoğrafı bilgisayardan sürükle ya da “Fotoğraf seç” düğmesini kullan.',true)};
+$('file').onchange=e=>{const f=e.target.files&&e.target.files[0];if(f)load(f);e.target.value=''}; // aynı dosya tekrar seçilebilsin
+document.addEventListener('paste',e=>{const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith('image/'));if(it)load(it.getAsFile())});
+
+/* Dosya türünü uzantıya/MIME'a değil ilk baytlara bakarak bul (.img, uzantısız, octet-stream dosyalar için) */
+async function sniff(f){
+  const b=new Uint8Array(await f.slice(0,32).arrayBuffer()),s=String.fromCharCode(...b);
+  if(b[0]===0xFF&&b[1]===0xD8)return'image/jpeg';
+  if(s.startsWith('\x89PNG'))return'image/png';
+  if(s.startsWith('RIFF')&&s.slice(8,12)==='WEBP')return'image/webp';
+  if(s.startsWith('GIF8'))return'image/gif';
+  if(s.startsWith('BM'))return'image/bmp';
+  if(s.slice(4,8)==='ftyp'){const br=s.slice(8,12);if(/avif|avis/.test(br))return'image/avif';if(/hei|mif1|msf1|hevc/.test(br))return'image/heic'}
+  return f.type||'';
+}
+let kind='';
+function isHeic(f){return kind==='image/heic'||/hei[cf]$/i.test(f.name||'')||/hei[cf]/i.test(f.type||'')}
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Kütüphane indirilemedi'));document.head.appendChild(s)})}
+async function decode(blob){ // önce createImageBitmap (EXIF yönünü uygular), olmazsa <img>
+  if(window.createImageBitmap){try{return await createImageBitmap(blob,{imageOrientation:'from-image'})}catch(e){}}
+  return await new Promise((ok,no)=>{const u=URL.createObjectURL(blob),im=new Image();
+    im.onload=()=>ok(im);im.onerror=()=>{URL.revokeObjectURL(u);no(new Error('decode'))};im.src=u});
+}
+async function load(f){
+  fname=f.name||'yapistirilan.png';
+  msg(`“${fname}” açılıyor…`);
+  try{kind=await sniff(f)}catch(e){kind=f.type||''}
+  if(kind&&kind!==f.type)f=new Blob([f],{type:kind}); // .img gibi yanlış/boş türü düzelt
+  let bmp=null;
+  try{if(kind==='image/heic')throw 0;bmp=await decode(f)}catch(e){
+    if(isHeic(f)){ // iPhone HEIC: Chrome/Firefox açamaz → JPEG'e çevir
+      try{msg('HEIC fotoğraf JPEG’e çevriliyor (ilk seferde birkaç saniye sürebilir)…');
+        if(!window.heic2any)await loadScript('https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js');
+        let j=await heic2any({blob:f,toType:'image/jpeg',quality:0.9});if(Array.isArray(j))j=j[0];
+        bmp=await decode(j);
+      }catch(e2){msg('HEIC fotoğraf açılamadı. Telefonda Ayarlar → Kamera → Formatlar → “En Uyumlu” seç ya da fotoğrafı JPG olarak gönder.',true);return}
+    }else{msg(`“${fname}” açılamadı. Dosya bozuk ya da tarayıcının desteklemediği bir biçimde olabilir; JPG veya PNG dene.`,true);return}
+  }
+  setImage(bmp);
+  msg(`“${fname}” yüklendi · ${bmp.width}×${bmp.height} px`);
+}
+function setImage(bmp){
+  img=bmp;const s=Math.min(1,MAXW/bmp.width);W=Math.max(1,Math.round(bmp.width*s));H=Math.max(1,Math.round(bmp.height*s));
+  cv.width=W;cv.height=H;cv.hidden=false;$('dropMsg').hidden=true;gemCount=null;$('gemOut').hidden=true;
+  try{process()}catch(e){msg('Görüntü işlenirken hata: '+e.message,true);console.error(e);return}
+  $('logBtn').disabled=false;$('gemBtn').disabled=false;
+}
+
+/* örnek görüntü: dağınık makarna benzeri parçalar, biri değen çift */
+$('demoBtn').onclick=()=>{
+  const c=document.createElement('canvas');c.width=1200;c.height=900;const x=c.getContext('2d');
+  const gr=x.createLinearGradient(0,0,1200,900);gr.addColorStop(0,'#f6f3ec');gr.addColorStop(1,'#d9d4c9');x.fillStyle=gr;x.fillRect(0,0,1200,900);
+  let seed=Math.floor(Math.random()*1e6)+1;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const n=12+Math.floor(rnd()*13),pts=[];let guard=0;
+  while(pts.length<n&&guard++<5000){const p=[100+rnd()*1000,100+rnd()*700];if(pts.every(q=>Math.hypot(q[0]-p[0],q[1]-p[1])>95))pts.push(p)}
+  pts.push([pts[0][0]+46,pts[0][1]+6]);
+  x.fillStyle='#c48a2a';for(const[a,b]of pts){x.beginPath();x.ellipse(a,b,34,14,rnd()*3,0,7);x.fill()}
+  for(let i=0;i<20000;i++){x.fillStyle=`rgba(0,0,0,${rnd()*0.08})`;x.fillRect(rnd()*1200,rnd()*900,2,2)}
+  fname=`ornek_${pts.length}_parca.png`;$('exp').value=pts.length;
+  createImageBitmap?createImageBitmap(c).then(b=>{setImage(b);msg(`Örnek görüntü: ${pts.length} parça (biri değen çift).`)}):setImage(c);
+};
+
+/* ---------- görüntü işleme ---------- */
+function toGray(){
+  ctx.drawImage(img,0,0,W,H);
+  const d=ctx.getImageData(0,0,W,H).data,g=new Float32Array(W*H);
+  rgb=[new Float32Array(W*H),new Float32Array(W*H),new Float32Array(W*H)];
+  for(let i=0,j=0;i<g.length;i++,j+=4){g[i]=0.299*d[j]+0.587*d[j+1]+0.114*d[j+2];rgb[0][i]=d[j];rgb[1][i]=d[j+1];rgb[2][i]=d[j+2]}
+  return g;
+}
+function boxBlur(src,r){ // ayrık kutu filtresi, 2 geçiş ≈ Gauss
+  if(r<1)return src;
+  let a=src,b=new Float32Array(W*H);
+  for(let pass=0;pass<2;pass++){
+    for(let y=0;y<H;y++){let s=0,o=y*W;for(let x=-r;x<=r;x++)s+=a[o+Math.min(W-1,Math.max(0,x))];
+      for(let x=0;x<W;x++){b[o+x]=s/(2*r+1);s+=a[o+Math.min(W-1,x+r+1)]-a[o+Math.max(0,x-r)]}}
+    const c=new Float32Array(W*H);
+    for(let x=0;x<W;x++){let s=0;for(let y=-r;y<=r;y++)s+=b[Math.min(H-1,Math.max(0,y))*W+x];
+      for(let y=0;y<H;y++){c[y*W+x]=s/(2*r+1);s+=b[Math.min(H-1,y+r+1)*W+x]-b[Math.max(0,y-r)*W+x]}}
+    a=c;
+  }
+  return a;
+}
+function otsu(g){
+  const h=new Array(256).fill(0);for(const v of g)h[v|0]++;
+  const n=g.length;let sum=0;for(let i=0;i<256;i++)sum+=i*h[i];
+  let sB=0,wB=0,best=0,t=127;
+  for(let i=0;i<256;i++){wB+=h[i];if(!wB)continue;const wF=n-wB;if(!wF)break;sB+=i*h[i];
+    const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2;if(v>best){best=v;t=i}}
+  return t;
+}
+function borderMean(g){let s=0,c=0;for(let x=0;x<W;x++){s+=g[x]+g[(H-1)*W+x];c+=2}for(let y=0;y<H;y++){s+=g[y*W]+g[y*W+W-1];c+=2}return s/c}
+function erode(m){const o=new Uint8Array(W*H);for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;
+  o[i]=m[i]&m[i-1]&m[i+1]&m[i-W]&m[i+W]&m[i-W-1]&m[i-W+1]&m[i+W-1]&m[i+W+1]}return o}
+function dilate(m){const o=new Uint8Array(W*H);for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;
+  o[i]=m[i]|m[i-1]|m[i+1]|m[i-W]|m[i+W]|m[i-W-1]|m[i-W+1]|m[i+W-1]|m[i+W+1]}return o}
+
+/* bağlantılı bileşen etiketleme (8-komşuluk, yığın tabanlı); roi verilirse ROI dışına değen bileşenler işaretlenir */
+function cc(mask,roi){
+  const lab=new Int32Array(W*H),out=[],st=new Int32Array(W*H);let id=0;
+  for(let s=0;s<mask.length;s++){if(!mask[s]||lab[s])continue;id++;let sp=0;st[sp++]=s;lab[s]=id;
+    let area=0,x0=W,y0=H,x1=0,y1=0,sx=0,sy=0,edge=false;
+    while(sp){const p=st[--sp],x=p%W,y=(p/W)|0;area++;sx+=x;sy+=y;
+      if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;
+        if(nx<0||ny<0||nx>=W||ny>=H){edge=true;continue}
+        const q=ny*W+nx;if(roi&&!roi[q])edge=true;if(mask[q]&&!lab[q]){lab[q]=id;st[sp++]=q}}}
+    out.push({id,area,x0,y0,x1,y1,cx:sx/area,cy:sy/area,edge});}
+  return{lab,out};
+}
+/* Kâğıt / tepsi gibi açık renkli zemini bul: en büyük parlak bölge + içindeki delikleri (parçaları) doldur */
+function findPaper(g){
+  const t=otsu(g),m=new Uint8Array(W*H);for(let i=0;i<m.length;i++)m[i]=g[i]>t?1:0;
+  const {lab,out}=cc(m);if(!out.length)return null;
+  const big=out.reduce((a,b)=>a.area>b.area?a:b),fr=big.area/(W*H);
+  if(fr<0.15||fr>0.97)return null;            // kâğıt yok ya da tüm görüntü zaten zemin
+  // dışarıdan (görüntü kenarından) kâğıt olmayan piksellere taşma → ulaşılamayanlar kâğıdın içi
+  const outside=new Uint8Array(W*H),st=new Int32Array(W*H);let sp=0;
+  const push=q=>{if(!outside[q]&&lab[q]!==big.id){outside[q]=1;st[sp++]=q}};
+  for(let x=0;x<W;x++){push(x);push((H-1)*W+x)}for(let y=0;y<H;y++){push(y*W);push(y*W+W-1)}
+  while(sp){const p=st[--sp],x=p%W,y=(p/W)|0;if(x>0)push(p-1);if(x<W-1)push(p+1);if(y>0)push(p-W);if(y<H-1)push(p+W)}
+  let roi=new Uint8Array(W*H);for(let i=0;i<roi.length;i++)roi[i]=outside[i]?0:1;
+  const k=Math.max(3,Math.round(Math.min(W,H)/150));for(let i=0;i<k;i++)roi=erode(roi); // kâğıt kenarındaki gölgeden uzak dur
+  return roi;
+}
+function process(){
+  if(!img)return;
+  const t0=performance.now();
+  gray=toGray();
+  const r=+$('blur').value,g=boxBlur(gray,r),off=+$('offs').value,meth=$('method').value;
+  roi=$('paper').checked?findPaper(g):null;
+  const inR=i=>!roi||roi[i];
+  // yalnız ROI içindeki piksellerle istatistik
+  const vals=[];for(let i=0;i<g.length;i+=roi?1:1)if(inR(i))vals.push(g[i]);
+  let dark,thrTxt;bin=new Uint8Array(W*H);
+  if(meth==='renk'){
+    // 1) Yerel renk farkı: piksel rengi, çevresindeki zeminin ortalama renginden ne kadar uzak?
+    const R=Math.max(12,Math.round(Math.min(W,H)/14));
+    const ch=rgb.map(a=>boxBlur(a,r)),bgc=ch.map(a=>boxBlur(a,R));
+    const d=new Float32Array(W*H),ds=[];
+    for(let i=0;i<d.length;i++){const a=ch[0][i]-bgc[0][i],b=ch[1][i]-bgc[1][i],c=ch[2][i]-bgc[2][i];d[i]=Math.sqrt(a*a+b*b+c*c);if(inR(i)&&i%7===0)ds.push(d[i])}
+    const md=median(ds),mad=median(ds.map(v=>Math.abs(v-md)))||1;
+    const c=Math.max(18,md+8*mad)+off;
+    // 2) HSV: aday piksellerin en sık görülen tonu = nesnenin rengi (ör. bulgur için yeşil)
+    const hue=new Float32Array(W*H),sat=new Float32Array(W*H),hist=new Float32Array(36),histB=new Float32Array(36);
+    for(let i=0;i<d.length;i++){const R_=ch[0][i],G_=ch[1][i],B_=ch[2][i],mx=Math.max(R_,G_,B_),mn=Math.min(R_,G_,B_),dl=mx-mn;
+      let h=0;if(dl>0){h=mx===R_?60*(((G_-B_)/dl)%6):mx===G_?60*((B_-R_)/dl+2):60*((R_-G_)/dl+4);if(h<0)h+=360}
+      hue[i]=h;sat[i]=mx>0?dl/mx:0;if(inR(i)&&sat[i]>0.12){const k=Math.floor(h/10)%36;histB[k]++;if(d[i]>c)hist[k]++}}
+    // nesne tonu: aday piksellerde sık, ama tüm görüntüde (zeminde) seyrek olan ton → masa ve ışık lekesi elenir
+    const sm=a=>a.map((_,k)=>a[(k+35)%36]+2*a[k]+a[(k+1)%36]),hc=sm(hist),hb=sm(histB),mxc=Math.max(...hc);
+    const kb=hb.indexOf(Math.max(...hb));let pk=0,best=-1;for(let k=0;k<36;k++){const dk=Math.min(Math.abs(k-kb),36-Math.abs(k-kb));if(dk<=2||hc[k]<0.15*mxc)continue; // zeminin baskın tonunu atla
+      const v=hc[k]/Math.sqrt(hb[k]+1);if(v>best){best=v;pk=k}}
+    hue0=pk*10+5;const tolH=+$('hueTol').value;
+    const useHue=$('hueOn').checked;
+    for(let i=0;i<d.length;i++){let ok=inR(i)&&d[i]>c*0.6;
+      if(ok&&useHue){let dh=Math.abs(hue[i]-hue0);if(dh>180)dh=360-dh;ok=dh<=tolH&&sat[i]>0.1}
+      else if(ok)ok=d[i]>c;
+      bin[i]=ok?1:0}
+    dark=null;thrTxt=`renk farkı > ${Math.round(c)}${useHue?` · nesne tonu ${hue0}°±${tolH}°`:''}`;
+  }else if(meth==='bg'){ // zemin farkı: yerel zemin tahmini - piksel; eşik = gürültüye (MAD) göre
+    const R=Math.max(10,Math.round(Math.min(W,H)/15));let bg;
+    if(roi){ // yalnız kâğıt pikselleriyle ortalama (masanın rengi zemin tahminine karışmasın)
+      const gm=new Float32Array(W*H),rm=new Float32Array(W*H);for(let i=0;i<gm.length;i++){gm[i]=roi[i]?g[i]:0;rm[i]=roi[i]}
+      const a=boxBlur(gm,R),b=boxBlur(rm,R);bg=new Float32Array(W*H);for(let i=0;i<bg.length;i++)bg[i]=b[i]>0.01?a[i]/b[i]:g[i];
+    }else bg=boxBlur(g,R);
+    const d=new Float32Array(W*H);const ds=[];
+    for(let i=0;i<d.length;i++){d[i]=g[i]-bg[i];if(inR(i)&&(i%7===0))ds.push(d[i])}
+    const md=median(ds),mad=median(ds.map(v=>Math.abs(v-md)))||1;
+    const c=Math.max(10,6*mad)+off;
+    let nd=0,nl=0;for(let i=0;i<d.length;i++)if(inR(i)){if(d[i]<-c)nd++;else if(d[i]>c)nl++}
+    dark=$('polar').value==='auto'?nd>=nl:$('polar').value==='dark';
+    for(let i=0;i<d.length;i++)bin[i]=inR(i)&&(dark?d[i]<-c:d[i]>c)?1:0;
+    thrTxt=`zemin farkı ±${Math.round(c)}`;
+  }else if(meth==='otsu'){
+    const thr=otsuArr(vals),t=thr+off;let below=0;for(const v of vals)if(v<thr)below++;
+    dark=$('polar').value==='auto'?below<vals.length/2:$('polar').value==='dark'; // nesneler azınlık sınıfıdır
+    for(let i=0;i<bin.length;i++)bin[i]=inR(i)&&(dark?g[i]<t:g[i]>t)?1:0;
+    thrTxt='Otsu '+t;
+  }else{
+    const big=boxBlur(g,Math.max(8,Math.round(Math.min(W,H)/12))),c=8+off;
+    const thr=otsuArr(vals);let below=0;for(const v of vals)if(v<thr)below++;
+    dark=$('polar').value==='auto'?below<vals.length/2:$('polar').value==='dark';
+    for(let i=0;i<bin.length;i++)bin[i]=inR(i)&&(dark?g[i]<big[i]-c:g[i]>big[i]+c)?1:0;
+    thrTxt='yerel ±'+c;
+  }
+  const k=+$('morph').value;for(let i=0;i<k;i++)bin=erode(bin);for(let i=0;i<k;i++)bin=dilate(bin);
+  label();
+  const dt=Math.round(performance.now()-t0);
+  $('detail').textContent=`${roi?'Kâğıt bulundu, yalnız içi sayıldı':'Zemin: tüm görüntü'} · Eşik: ${thrTxt} · Nesne: ${dark===null?'renkten':dark?'koyu':'açık'} · ${comps.length} bileşen${ignored?` · ${ignored} büyük bölge yok sayıldı`:''} · ${W}×${H} px · ${dt} ms`;
+  draw();decide();
+}
+function otsuArr(a){const g=new Float32Array(a);return otsu(g)}
+let roi=null,ignored=0,rgb=null,hue0=0;
+function label(){
+  const r=cc(bin,roi);labels=r.lab;const raw=r.out;
+  const minAbs=Math.max(8,W*H*0.00002);
+  let c=raw.filter(o=>o.area>=minAbs&&!($('edge').checked&&o.edge));
+  const med=median(c.map(o=>o.area));
+  c=c.filter(o=>o.area>=med*(+$('minA').value)/100);
+  const med2=median(c.map(o=>o.area))||1;
+  // medyanın 12 katından büyük bölgeler parça değil, zemin/gölge kalıntısıdır → sayma
+  const before=c.length;c=c.filter(o=>o.area<=12*med2||c.length<3);ignored=before-c.length;
+  for(const o of c)o.n=$('split').checked&&o.area>1.8*med2?Math.round(o.area/med2):1;
+  comps=c;jsCount=c.reduce((s,o)=>s+o.n,0);
+}
+function median(a){if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2}
+
+const PAL=['#ff2e7e','#1d9bf0','#00b37e','#ff9f1c','#8b5cf6','#e11d48','#0ea5e9','#65a30d'];
+function draw(){
+  if(!img)return;
+  if(view==='orig'||view==='lab')ctx.drawImage(img,0,0,W,H);
+  else{const im=ctx.createImageData(W,H);
+    for(let i=0,j=0;i<W*H;i++,j+=4){const v=view==='gray'?gray[i]:(bin[i]?255:0);im.data[j]=im.data[j+1]=im.data[j+2]=v;im.data[j+3]=255}
+    ctx.putImageData(im,0,0);}
+  if(view==='lab'){
+    const im=ctx.getImageData(0,0,W,H),d=im.data,keep=new Map(comps.map((o,i)=>[o.id,i]));
+    for(let i=0,j=0;i<W*H;i++,j+=4){if(roi&&!roi[i]){d[j]*=.35;d[j+1]*=.35;d[j+2]*=.35;continue}const k=keep.get(labels[i]);if(k===undefined)continue;
+      const c=PAL[k%PAL.length],r=parseInt(c.slice(1,3),16),g=parseInt(c.slice(3,5),16),b=parseInt(c.slice(5,7),16);
+      d[j]=d[j]*.45+r*.55;d[j+1]=d[j+1]*.45+g*.55;d[j+2]=d[j+2]*.45+b*.55}
+    ctx.putImageData(im,0,0);
+    const fs=Math.max(11,Math.round(W/60));ctx.font=`700 ${fs}px Inter,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+    let n=0;
+    comps.forEach((o,i)=>{ctx.strokeStyle=o.n>1?'#ff2e7e':'#06222e';ctx.lineWidth=o.n>1?3:1.5;
+      ctx.strokeRect(o.x0-1,o.y0-1,o.x1-o.x0+3,o.y1-o.y0+3);
+      const txt=o.n>1?`${n+1}-${n+o.n}`:`${n+1}`;n+=o.n;
+      ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.strokeText(txt,o.cx,o.cy);ctx.fillStyle='#06222e';ctx.fillText(txt,o.cx,o.cy)});
+  }
+}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{view=b.dataset.v;
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
+
+/* ---------- karar ---------- */
+function decide(){
+  const e=+$('exp').value,t=+$('tol').value;
+  if(jsCount==null)return;
+  const diff=jsCount-e,ok=Math.abs(diff)<=t;
+  $('sJs').textContent=jsCount;$('sDiff').textContent=(diff>0?'+':'')+diff;
+  const v=$('verdict');v.textContent=ok?'OK':'NOK';v.className='verdict '+(ok?'ok':'nok');
+  $('sGem').textContent=gemCount==null?'—':gemCount;
+  // güven: birleşik (bölünmüş) bileşen oranı düşükse ve Gemini uyuşuyorsa yüksek
+  const merged=comps.filter(o=>o.n>1).reduce((s,o)=>s+o.n,0);
+  let conf=jsCount?Math.round(100*(1-merged/jsCount)):0;
+  let txt=conf+'%';
+  if(gemCount!=null){const d=Math.abs(gemCount-jsCount);txt=d===0?'Uyumlu ✓':`Fark ${d}`;}
+  $('sConf').textContent=txt;
+  $('sConf').title='Tekil bileşen oranı; Gemini sayımı varsa iki sayının farkı';
+}
+['exp','tol'].forEach(id=>$(id).oninput=decide);
+[['hueTol','hueTolO'],['blur','blurO'],['morph','morphO'],['minA','minAO'],['offs','offsO']].forEach(([i,o])=>$(i).oninput=()=>{$(o).textContent=$(i).value;process()});
+['method','polar','split','edge','paper','hueOn'].forEach(id=>$(id).onchange=process);
+
+/* ---------- Gemini ---------- */
+let apiKey='';
+$('key').oninput=e=>{apiKey=e.target.value.trim()};
+$('gemBtn').onclick=async()=>{
+  if(!img)return;
+  if(!apiKey){showGem('Önce API anahtarını gir.');return}
+  const b=$('gemBtn');b.disabled=true;b.textContent='Gemini sayıyor…';
+  try{
+    const c=document.createElement('canvas'),s=Math.min(1,1024/img.width);c.width=img.width*s;c.height=img.height*s;
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    const b64=c.toDataURL('image/jpeg',0.9).split(',')[1];
+    const obj=$('obj').value.trim();
+    const prompt=`Bu fotoğrafta düz bir zemin üzerine dağıtılmış küçük parçalar${obj?' ('+obj+')':''} var. Görünen tüm parçaları tek tek, dikkatlice say. Birbirine değen parçaları ayrı say. Yalnızca şu JSON ile cevap ver: {"count": <tam sayı>, "object": "<parça türü>", "confidence": <0-1 arası>, "note": "<kısa açıklama>"}`;
+    const model=$('model').value.trim()||'gemini-2.5-flash';
+    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':apiKey},
+      body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:b64}},{text:prompt}]}],
+        generationConfig:{responseMimeType:'application/json',temperature:0}})});
+    const j=await res.json();
+    if(!res.ok)throw new Error(j.error?.message||('HTTP '+res.status));
+    const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||'';
+    const m=txt.match(/\{[\s\S]*\}/);const o=JSON.parse(m?m[0]:txt);
+    gemCount=Number.isFinite(+o.count)?Math.round(+o.count):null;
+    showGem('İstem:\n'+prompt+'\n\nYanıt:\n'+JSON.stringify(o,null,2));
+    decide();
+  }catch(err){showGem(err instanceof TypeError&&/fetch/i.test(err.message)
+    ?'Gemini sunucusuna bağlanılamadı. İnternet bağlantını kontrol et. Sayfa claude.ai bağlantısında açıksa orası dış isteklere izin vermez; Gemini için sayfayı GitHub Pages’ten ya da bilgisayarda HTML dosyası olarak aç. Klasik sayım her yerde çalışır.'
+    :'Hata: '+err.message)}
+  finally{b.disabled=false;b.textContent='Gemini ile say'}
+};
+function showGem(t){const p=$('gemOut');p.hidden=false;p.textContent=t}
+
+/* ---------- test tablosu ---------- */
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function renderLog(){
+  $('log').tBodies[0].innerHTML=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.f)}</td><td>${r.e}</td><td>${r.j}</td><td>${r.g??'—'}</td><td class="${r.d==='OK'?'ok':'nok'}">${r.d}</td><td>${r.c?'Evet':'Hayır'}</td></tr>`).join('');
+  const n=rows.length,k=rows.filter(r=>r.c).length;
+  $('acc').textContent=n?`Doğruluk oranı: ${k} / ${n} = ${Math.round(100*k/n)} %`+(rows.some(r=>r.g!=null)?` · Gemini doğruluğu: ${rows.filter(r=>r.g===r.e).length} / ${rows.filter(r=>r.g!=null).length}`:''):'';
+  try{localStorage.setItem('sayma_log',JSON.stringify(rows))}catch(e){}
+}
+$('logBtn').onclick=()=>{
+  const e=+$('exp').value,t=+$('tol').value,ok=Math.abs(jsCount-e)<=t;
+  // "doğru mu": sistemin sayımı gerçek adetle (beklenen = elle sayılan gerçek adet) eşleşiyor mu
+  rows.push({f:fname,e,j:jsCount,g:gemCount,d:ok?'OK':'NOK',c:jsCount===e});renderLog();
+};
+$('csvBtn').onclick=async()=>{
+  const csv='No;Fotograf;Beklenen;JS;Gemini;Karar;Dogru\n'+rows.map((r,i)=>[i+1,r.f,r.e,r.j,r.g??'',r.d,r.c?'Evet':'Hayir'].join(';')).join('\n');
+  const p=$('csvOut');p.hidden=false;p.textContent=csv;
+  try{await navigator.clipboard.writeText(csv);$('csvBtn').textContent='Kopyalandı ✓'}catch(e){$('csvBtn').textContent='Aşağıdan kopyala'}
+  setTimeout(()=>$('csvBtn').textContent='Tabloyu CSV olarak kopyala',2000);
+};
+$('clrBtn').onclick=()=>{if(rows.length&&$('clrBtn').dataset.sure!=='1'){$('clrBtn').dataset.sure='1';$('clrBtn').textContent='Emin misin? Tekrar bas';setTimeout(()=>{$('clrBtn').dataset.sure='';$('clrBtn').textContent='Tabloyu temizle'},3000);return}
+  rows=[];renderLog();$('clrBtn').dataset.sure='';$('clrBtn').textContent='Tabloyu temizle'};
+renderLog();
+}
+</script>
+</body>
+</html>
